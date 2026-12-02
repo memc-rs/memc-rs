@@ -105,6 +105,10 @@ history.
 
 * `-i, --item-size-limit <MAX-ITEM-SIZE>`: maximum allowed size for a single item (between 1KiB and 1024MiB). Default: `1MiB`.
 
+* `--read-timeout <SECONDS>`: disconnect a client that sends no complete request within this many seconds. Default: `60`.
+
+* `--write-timeout <SECONDS>`: disconnect a client that does not accept a response within this many seconds. Default: `60`.
+
 * `-t, --threads <THREADS>`: number of worker threads (defaults to number of CPU cores). Default: `8`.
 
 * `-v, --verbose...`: increase log verbosity (can be repeated).

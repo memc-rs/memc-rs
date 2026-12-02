@@ -20,7 +20,8 @@ impl ThreadpoolRuntimeBuilder {
         let task_runner = self.ctxt.pending_tasks_runner();
 
         let memc_config = memcache_server::memc_tcp::MemcacheServerConfig::new(
-            60,
+            self.config.read_timeout,
+            self.config.write_timeout,
             self.config.connection_limit,
             self.config.item_size_limit as u32,
         );

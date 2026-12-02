@@ -5,14 +5,18 @@ mod multi_thread_server;
 mod params_builder;
 mod process_server;
 mod random_port;
+pub mod raw_client;
 
 pub use multi_thread_server::spawn_server;
+#[allow(unused_imports)]
+pub use multi_thread_server::MemcrsdMultiThreadTestServer;
 pub use params_builder::MemcrsdServerParamsBuilder;
 
 pub fn create_moka_engine() -> StoreEngine {
     return StoreEngine::Moka;
 }
 
+#[allow(dead_code)]
 pub fn create_dashmap_engine() -> StoreEngine {
     return StoreEngine::DashMap;
 }

@@ -43,7 +43,8 @@ impl CurrentThreadRuntimeBuilder {
         let cancellation_token = self.ctxt.cancellation_token().clone();
         let store_rc = Arc::clone(&self.ctxt.store());
         let memc_config = memcache_server::memc_tcp::MemcacheServerConfig::new(
-            60,
+            self.config.read_timeout,
+            self.config.write_timeout,
             self.config.connection_limit,
             self.config.item_size_limit as u32,
         );

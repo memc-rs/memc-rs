@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io;
 use tokio::net::TcpStream;
-use tokio::sync::Semaphore;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error};
@@ -19,19 +19,19 @@ use crate::protocol::binary::encoder::BinaryResponse;
 pub struct ClientConfig {
     pub(crate) item_memory_limit: u32,
     pub(crate) rx_timeout_secs: u32,
-    pub(crate) _wx_timeout_secs: u32,
+    pub(crate) wx_timeout_secs: u32,
 }
 pub struct Client {
     stream: MemcacheBinaryConnection,
     addr: SocketAddr,
     config: ClientConfig,
     handler: handler::BinaryHandler,
-    /// Max connection semaphore.
+    /// Max connection permit.
     ///
     /// When the handler is dropped, a permit is returned to this semaphore. If
     /// the listener is waiting for connections to close, it will be notified of
     /// the newly available permit and resume accepting connections.
-    limit_connections: Arc<Semaphore>,
+    _permit: OwnedSemaphorePermit,
     cancellation_token: CancellationToken,
 }
 
@@ -41,7 +41,7 @@ impl Client {
         socket: TcpStream,
         addr: SocketAddr,
         config: ClientConfig,
-        limit_connections: Arc<Semaphore>,
+        _permit: OwnedSemaphorePermit,
         cancellation_token: CancellationToken,
     ) -> Self {
         Client {
@@ -49,7 +49,7 @@ impl Client {
             addr,
             config,
             handler: handler::BinaryHandler::new(store),
-            limit_connections,
+            _permit,
             cancellation_token,
         }
     }
@@ -125,45 +125,53 @@ impl Client {
             return true;
         }
 
-        let resp = self.handler.handle_request(request);
-        match resp {
-            Some(response) => {
-                let mut socket_close = false;
-                if let BinaryResponse::Quit(_resp) = &response {
-                    socket_close = true;
-                }
+        let Some(response) = self.handler.handle_request(request) else {
+            return false; // quiet command, nothing to send
+        };
 
-                trace!("Sending response {:?}", response);
-                if let Err(e) = self.stream.write(&response).await {
+        let close_after = matches!(response, BinaryResponse::Quit(_));
+
+        trace!("Sending response {:?}", response);
+        if !self.send_response(&response).await {
+            return true;
+        }
+
+        if close_after {
+            debug!("Closing client socket quit command");
+            if let Err(_e) = self.stream.shutdown().await.map_err(log_error) {}
+            return true;
+        }
+        false
+    }
+
+    /// Writes one response. Returns `false` when the connection must be closed.
+    async fn send_response(&mut self, response: &BinaryResponse) -> bool {
+        let limit = Duration::from_secs(self.config.wx_timeout_secs as u64);
+        tokio::select! {
+            res = timeout(limit, self.stream.write(response)) => match res {
+                Ok(Ok(())) => true,
+                Ok(Err(e)) => {
                     error!("error on sending response; error = {:?}", e);
-                    return true;
+                    false
                 }
-
-                if socket_close {
-                    debug!("Closing client socket quit command");
-                    if let Err(_e) = self.stream.shutdown().await.map_err(log_error) {}
-                    return true;
+                Err(_elapsed) => {
+                    debug!(
+                        "Write timeout {}s elapsed, disconnecting client: {}",
+                        self.config.wx_timeout_secs, self.addr
+                    );
+                    false
                 }
+            },
+            _ = self.cancellation_token.cancelled() => {
+                debug!("Shutdown while writing to {}", self.addr);
                 false
             }
-            None => false,
         }
     }
 }
 
 impl Drop for Client {
     fn drop(&mut self) {
-        // Add a permit back to the semaphore.
-        //
-        // Doing so unblocks the listener if the max number of
-        // connections has been reached.
-        //
-        // This is done in a `Drop` implementation in order to guarantee that
-        // the permit is added even if the task handling the connection panics.
-        // If `add_permit` was called at the end of the `run` function and some
-        // bug causes a panic. The permit would never be returned to the
-        // semaphore.
-        self.limit_connections.add_permits(1);
         debug!("Dropping client: {}", self.addr);
     }
 }

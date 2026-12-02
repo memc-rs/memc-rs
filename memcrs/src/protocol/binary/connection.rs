@@ -1,12 +1,14 @@
 use crate::protocol::binary::decoder::{BinaryRequest, MemcacheBinaryDecoder};
 use crate::protocol::binary::encoder::{BinaryResponse, MemcacheBinaryEncoder, ResponseMessage};
-use bytes::BytesMut;
-use std::cmp;
+use bytes::{Buf, BytesMut};
 use std::io;
 use std::io::{Error, ErrorKind};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_util::codec::Decoder;
+
+const MAX_RETAINED_BUFFER: usize = 64 * 1024;
+const DEFAULT_BUFFER_SIZE: usize = 2048;
 
 pub struct MemcacheBinaryConnection {
     stream: TcpStream,
@@ -21,12 +23,14 @@ impl MemcacheBinaryConnection {
             stream: socket,
             decoder: MemcacheBinaryDecoder::new(item_size_limit),
             encoder: MemcacheBinaryEncoder::new(),
-            buffer: BytesMut::with_capacity(MemcacheBinaryConnection::get_default_buffer_size(item_size_limit)),
+            buffer: BytesMut::with_capacity(MemcacheBinaryConnection::get_default_buffer_size(
+                item_size_limit,
+            )),
         }
     }
 
     fn get_default_buffer_size(_item_size_limit: u32) -> usize {
-        2048
+        DEFAULT_BUFFER_SIZE
     }
 
     pub async fn read_frame(&mut self) -> Result<Option<BinaryRequest>, io::Error> {
@@ -69,8 +73,6 @@ impl MemcacheBinaryConnection {
                 }
             }
         }
-
-
     }
 
     pub async fn handle_frame(
@@ -86,80 +88,40 @@ impl MemcacheBinaryConnection {
                     request.header.body_length,
                     self.buffer.len()
                 );
-                let skip = (request.header.body_length) - (self.buffer.len() as u32);
-                if skip >= self.buffer.len() as u32 {
-                    self.buffer.clear();
-                } else {
-                    self.buffer = self.buffer.split_off(skip as usize);
-                }
-                self.skip_bytes(skip).await?;
-                self.buffer.clear();
+                let body_len = request.header.body_length as usize;
+                // Body bytes we already have; anything after them is the next request(s).
+                let buffered = body_len.min(self.buffer.len());
+                self.buffer.advance(buffered); // bytes::Buf
+                let remaining = (body_len - buffered) as u64; // cannot underflow
+                self.skip_bytes(remaining).await?;
                 Ok(Some(BinaryRequest::ItemTooLarge(request)))
             }
             _ => {
-                if self.buffer.is_empty() {
-                    self.buffer.clear();
-                } else {
-                    log::debug!(
-                    "Buffer not empty not clearing {}",
-                    self.buffer.len()
-                );
+                if self.buffer.is_empty()
+                    && frame.get_header().body_length as usize > MAX_RETAINED_BUFFER
+                {
+                    self.buffer = BytesMut::with_capacity(DEFAULT_BUFFER_SIZE);
+                } else if !self.buffer.is_empty() {
+                    log::debug!("Buffer not empty not clearing {}", self.buffer.len());
                 }
                 Ok(Some(frame))
             }
         }
     }
 
-    pub async fn skip_bytes(&mut self, bytes_to_skip: u32) -> io::Result<()> {
-        let buffer_size = 64 * 1024;
-        let mut buffer = BytesMut::with_capacity(cmp::min(bytes_to_skip as usize, buffer_size));
-        let mut bytes_read: usize;
-        let mut bytes_counter: usize = 0;
-        debug!("Skip bytes {:?}", bytes_to_skip);
-        if bytes_to_skip == 0 {
+    pub async fn skip_bytes(&mut self, n: u64) -> io::Result<()> {
+        if n == 0 {
             return Ok(());
         }
-
-        loop {
-            bytes_read = self.stream.read_buf(&mut buffer).await?;
-
-            // The remote closed the connection. For this to be a clean
-            // shutdown, there should be no data in the read buffer. If
-            // there is, this means that the peer closed the socket while
-            // sending a frame.
-            if bytes_read == 0 {
-                debug!("Bytes read {:?}", bytes_read);
-                if buffer.is_empty() {
-                    return Ok(());
-                } else {
-                    return Err(Error::new(
-                        ErrorKind::ConnectionReset,
-                        "Connection reset by peer",
-                    ));
-                }
-            }
-
-            bytes_counter += bytes_read;
-            let difference = bytes_to_skip as usize - bytes_counter;
-            debug!(
-                "Bytes read: {:?} {:?} {:?}",
-                bytes_read, bytes_counter, difference
-            );
-
-            if bytes_counter == bytes_to_skip as usize {
-                return Ok(());
-            }
-
-            if difference < buffer_size {
-                buffer = BytesMut::with_capacity(difference);
-            } else {
-                buffer.clear();
-            }
-
-            if bytes_counter > bytes_to_skip as usize {
-                panic!("Read too much bytes socket corrupted");
-            }
+        let copied =
+            tokio::io::copy(&mut (&mut self.stream).take(n), &mut tokio::io::sink()).await?;
+        if copied < n {
+            return Err(Error::new(
+                ErrorKind::UnexpectedEof,
+                "peer closed while sending oversized item",
+            ));
         }
+        Ok(())
     }
 
     pub async fn write(&mut self, msg: &BinaryResponse) -> io::Result<()> {
@@ -179,7 +141,6 @@ impl MemcacheBinaryConnection {
     }
 }
 
-
 impl Drop for MemcacheBinaryConnection {
     fn drop(&mut self) {
         // Add a permit back to the semaphore.
@@ -193,10 +154,12 @@ impl Drop for MemcacheBinaryConnection {
         // bug causes a panic. The permit would never be returned to the
         // semaphore.
         if self.buffer.len() > 0 {
-            info!("Dropping connection, buffer not empty: {}", self.buffer.len());
+            info!(
+                "Dropping connection, buffer not empty: {}",
+                self.buffer.len()
+            );
         } else {
             info!("Dropping connection, buffer empty: {}", self.buffer.len());
-
         }
         self.buffer.clear();
     }

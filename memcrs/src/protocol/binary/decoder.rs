@@ -171,7 +171,6 @@ impl MemcacheBinaryDecoder {
             return Ok(());
         }
 
-        src.reserve(self.header.body_length as usize);
         Ok(())
     }
 
@@ -407,7 +406,7 @@ impl MemcacheBinaryDecoder {
         let value_len = self.get_value_len();
         let append_request = network::AppendRequest {
             header: self.header,
-            key: src.split_to(self.header.key_length as usize).freeze(),
+            key: Bytes::copy_from_slice(&src.split_to(self.header.key_length as usize)),
             value: src.split_to(value_len).freeze(),
         };
 
@@ -456,7 +455,7 @@ impl MemcacheBinaryDecoder {
             delta: src.get_u64(),
             initial: src.get_u64(),
             expiration: src.get_u32(),
-            key: src.split_to(self.header.key_length as usize).freeze(),
+            key: Bytes::copy_from_slice(&src.split_to(self.header.key_length as usize)),
         };
 
         if self.header.opcode == network::Command::Increment as u8 {

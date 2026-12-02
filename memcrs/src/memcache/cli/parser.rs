@@ -30,6 +30,8 @@ const CONNECTION_LIMIT: u32 = 1024;
 const LISTEN_BACKLOG: u32 = 1024;
 const MEMORY_LIMIT: &str = "64MiB";
 const MAX_ITEM_SIZE: &str = "1MiB";
+const READ_TIMEOUT_SECS: u32 = 60;
+const WRITE_TIMEOUT_SECS: u32 = 60;
 
 fn get_default_threads_number() -> usize {
     num_cpus::get_physical().to_string().parse().unwrap()
@@ -54,6 +56,14 @@ pub struct MemcrsdConfig {
     #[arg(short, long, value_name = "MAX-ITEM-SIZE", value_parser = parse_memory_mb, default_value = MAX_ITEM_SIZE)]
     /// maximum allowed size for a single item (between 1KiB and 1024MiB)
     pub item_size_limit: u64,
+
+    #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u32).range(1..), default_value_t = READ_TIMEOUT_SECS)]
+    /// disconnect a client that sends no complete request within this many seconds
+    pub read_timeout: u32,
+
+    #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u32).range(1..), default_value_t = WRITE_TIMEOUT_SECS)]
+    /// disconnect a client that does not accept a response within this many seconds
+    pub write_timeout: u32,
 
     #[arg(short, long, value_name = "THREADS", default_value_t = get_default_threads_number())]
     /// number of worker threads (defaults to number of CPU cores)
@@ -272,6 +282,8 @@ mod tests {
             config.item_size_limit,
             parse_memory_mb(MAX_ITEM_SIZE).unwrap()
         );
+        assert_eq!(config.read_timeout, READ_TIMEOUT_SECS);
+        assert_eq!(config.write_timeout, WRITE_TIMEOUT_SECS);
         assert_eq!(config.threads, get_default_threads_number());
         assert_eq!(config.verbose, 1);
         assert_eq!(
@@ -285,6 +297,23 @@ mod tests {
             config.moka.unwrap().eviction_policy,
             EvictionPolicy::LeastRecentlyUsed
         );
+    }
+
+    #[test]
+    fn test_timeouts() {
+        let args = vec![
+            "memcrsd".to_string(),
+            "--read-timeout".to_string(),
+            "5".to_string(),
+            "--write-timeout".to_string(),
+            "2".to_string(),
+        ];
+        let config = parse(args).unwrap();
+        assert_eq!(config.read_timeout, 5);
+        assert_eq!(config.write_timeout, 2);
+
+        let zero = MemcrsdConfig::try_parse_from(["memcrsd", "--write-timeout", "0"]);
+        assert!(zero.is_err());
     }
 
     #[test]

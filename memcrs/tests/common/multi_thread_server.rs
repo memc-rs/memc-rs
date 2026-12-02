@@ -24,9 +24,7 @@ fn init_logging() {
     INIT_LOGGING.call_once(|| {
         let _ = LogTracer::init();
 
-        let _ = tracing_subscriber::fmt()
-            .with_test_writer()
-            .try_init();
+        let _ = tracing_subscriber::fmt().with_test_writer().try_init();
     });
 }
 
@@ -57,6 +55,12 @@ impl MemcrsdMultiThreadTestServer {
         Ok(())
     }
 
+    #[allow(dead_code)]
+    pub fn get_port(&self) -> u16 {
+        self.port as u16
+    }
+
+    #[allow(dead_code)]
     pub fn get_connection_string(&self) -> String {
         String::from(format!(
             "memcache://127.0.0.1:{}?timeout=5&tcp_nodelay=true&protocol=binary",
@@ -77,7 +81,7 @@ impl Drop for MemcrsdMultiThreadTestServer {
 }
 
 fn spawn_server_args(args: Vec<String>) -> MemcrsdMultiThreadTestServer {
-   init_logging();
+    init_logging();
 
     let mut config = match memcache::cli::parser::parse(args) {
         Ok(config) => config,

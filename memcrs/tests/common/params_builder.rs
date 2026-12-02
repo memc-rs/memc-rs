@@ -4,6 +4,8 @@ pub struct MemcrsdServerParamsBuilder {
     engine: StoreEngine,
     runtime: RuntimeType,
     port: u16,
+    item_size_limit: Option<String>,
+    write_timeout: Option<u32>,
 }
 
 impl MemcrsdServerParamsBuilder {
@@ -12,7 +14,23 @@ impl MemcrsdServerParamsBuilder {
             engine: engine,
             runtime: RuntimeType::CurrentThread,
             port: 11211,
+            item_size_limit: None,
+            write_timeout: None,
         }
+    }
+
+    /// Sets `--item-size-limit`, e.g. "1KiB" or "1MiB".
+    #[allow(dead_code)]
+    pub fn with_item_size_limit(&mut self, limit: &str) -> &mut Self {
+        self.item_size_limit = Some(String::from(limit));
+        self
+    }
+
+    /// Sets `--write-timeout` in seconds.
+    #[allow(dead_code)]
+    pub fn with_write_timeout(&mut self, secs: u32) -> &mut Self {
+        self.write_timeout = Some(secs);
+        self
     }
 
     #[allow(dead_code)]
@@ -53,6 +71,16 @@ impl MemcrsdServerParamsBuilder {
 
         result.push(String::from("--port"));
         result.push(self.port.to_string());
+
+        if let Some(limit) = &self.item_size_limit {
+            result.push(String::from("--item-size-limit"));
+            result.push(limit.clone());
+        }
+
+        if let Some(secs) = self.write_timeout {
+            result.push(String::from("--write-timeout"));
+            result.push(secs.to_string());
+        }
         // result.push(String::from("-vvv"));
         result
     }

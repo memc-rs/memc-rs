@@ -14,15 +14,22 @@ use crate::memcache::store as storage;
 
 #[derive(Clone, Copy)]
 pub struct MemcacheServerConfig {
-    pub timeout_secs: u32,
+    pub rx_timeout_secs: u32,
+    pub wx_timeout_secs: u32,
     pub connection_limit: u32,
     pub item_memory_limit: u32,
 }
 
 impl MemcacheServerConfig {
-    pub fn new(timeout_secs: u32, connection_limit: u32, item_memory_limit: u32) -> Self {
+    pub fn new(
+        rx_timeout_secs: u32,
+        wx_timeout_secs: u32,
+        connection_limit: u32,
+        item_memory_limit: u32,
+    ) -> Self {
         MemcacheServerConfig {
-            timeout_secs,
+            rx_timeout_secs,
+            wx_timeout_secs,
             connection_limit,
             item_memory_limit,
         }
@@ -58,6 +65,12 @@ impl MemcacheTcpServer {
         log::info!("Starting server loop {:?}", listener);
 
         loop {
+            // Wait for a free slot, but stay responsive to shutdown.
+            let permit = tokio::select! {
+                permit = self.limit_connections.clone().acquire_owned() => permit.unwrap(),
+                _ = self.cancellation_token.cancelled() => break Ok(()),
+            };
+
             tokio::select! {
                 connection = listener.accept() => {
                     match connection {
@@ -74,11 +87,10 @@ impl MemcacheTcpServer {
                                 socket,
                                 peer_addr,
                                 self.get_client_config(),
-                                Arc::clone(&self.limit_connections),
+                                permit,
                                 self.cancellation_token.clone()
                             );
 
-                            self.limit_connections.acquire().await.unwrap().forget();
                             // Like with other small servers, we'll `spawn` this client to ensure it
                             // runs concurrently with all other clients. The `move` keyword is used
                             // here to move ownership of our store handle into the async closure.
@@ -100,8 +112,8 @@ impl MemcacheTcpServer {
     fn get_client_config(&self) -> client_handler::ClientConfig {
         client_handler::ClientConfig {
             item_memory_limit: self.config.item_memory_limit,
-            rx_timeout_secs: self.config.timeout_secs,
-            _wx_timeout_secs: self.config.timeout_secs,
+            rx_timeout_secs: self.config.rx_timeout_secs,
+            wx_timeout_secs: self.config.wx_timeout_secs,
         }
     }
 }
