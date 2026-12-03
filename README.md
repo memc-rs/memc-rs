@@ -79,6 +79,11 @@ ok 27 - binary_pipeline_hickup
 ok 28 - stop_server
 ```
 
+## Contributions
+
+This project no longer accepts external contributions. Pull requests will be closed without review.
+Bug reports are still welcome.
+
 ## Bug reports
 
 Feel free to use the issue tracker on github.
@@ -115,11 +120,11 @@ history.
 
 * `-l, --listen-address <LISTEN-ADDRESS>`: IP address or interface the server will bind to. Default: `127.0.0.1`.
 
-* `-r, --runtime-type <RUNTIME-TYPE>`: execution runtime: `current-thread` or `multi-threaded`.
+* `-r, --runtime-type <RUNTIME-TYPE>`: execution runtime: `current-thread` or `multi-thread`.
 
   Possible values:
   - `current-thread`: every thread will create its own runtime which will handle work without thread switching
-  - `multi-threaded`:   work stealing threadpool runtime
+  - `multi-thread`:   work stealing threadpool runtime
 
   Default: `current-thread`.
 
@@ -140,7 +145,7 @@ history.
   - `tiny-lfu`: tiny LFU,
   - `lru`: least recently used (default).
 
-  Default: `least-recently-used`.
+  Default: `lru`.
 
 * `--memory-limit <MEMORY-LIMIT>`: memory limit in megabytes. Default: `64MiB`.
 

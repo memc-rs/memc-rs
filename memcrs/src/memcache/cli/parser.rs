@@ -23,7 +23,7 @@ impl RuntimeType {
     }
 }
 
-const GIT_VERSION: &str = git_version!();
+const GIT_VERSION: &str = git_version!(fallback = env!("CARGO_PKG_VERSION"));
 const DEFAULT_PORT: i32 = 11211;
 const DEFAULT_ADDRESS: &str = "127.0.0.1";
 const CONNECTION_LIMIT: u32 = 1024;
@@ -78,7 +78,7 @@ pub struct MemcrsdConfig {
     pub listen_address: IpAddr,
 
     #[arg(short, long, value_name = "RUNTIME-TYPE", default_value_t = RuntimeType::CurrentThread, value_enum)]
-    /// execution runtime: current-thread or multi-threaded
+    /// execution runtime: current-thread or multi-thread
     pub runtime_type: RuntimeType,
 
     #[arg(long, value_name = "NO-PIN", default_value_t = false)]
@@ -134,7 +134,7 @@ pub struct MokaConfig {
     /// maximum Moka cache capacity (key->value pairs)
     pub max_capacity: u64,
 
-    #[arg(long, value_name = "EVICTION-POLICY", verbatim_doc_comment, value_parser = parse_eviction_policy, default_value_t = MokaConfig::get_eviction_policy_default(), value_enum)]
+    #[arg(long, value_name = "EVICTION-POLICY", verbatim_doc_comment, default_value_t = MokaConfig::get_eviction_policy_default())]
     /// eviction policy to use
     ///
     /// Possible values
@@ -183,17 +183,6 @@ fn parse_memory_mb(s: &str) -> Result<u64, String> {
     match Byte::parse_str(s, true) {
         Ok(bytes) => Ok(bytes.as_u64()),
         Err(byte_error) => Err(format!("{}", byte_error)),
-    }
-}
-
-fn parse_eviction_policy(s: &str) -> Result<EvictionPolicy, String> {
-    match s {
-        "tiny-lfu" => Ok(EvictionPolicy::TinyLeastFrequentlyUsed),
-        "tiny-least-frequently-used" => Ok(EvictionPolicy::TinyLeastFrequentlyUsed),
-        "lru" => Ok(EvictionPolicy::LeastRecentlyUsed),
-        "least-recently-used" => Ok(EvictionPolicy::LeastRecentlyUsed),
-        "none" => Ok(EvictionPolicy::None),
-        _ => Err(format!("Invalid eviction policy: {}", s)),
     }
 }
 
@@ -448,7 +437,7 @@ mod tests {
         let source = error.source().unwrap();
         assert_eq!(
             source.to_string(),
-            "Invalid eviction policy: invalid-policy"
+            "unknown policy `invalid-policy`, expected lru, tiny-lfu or none"
         );
     }
 
